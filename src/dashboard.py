@@ -400,10 +400,15 @@ with tab3:
                )
                .reset_index())
 
-        # Puntaje 1-4 por cuantil
-        rfm["r_score"] = pd.qcut(rfm["recency"],   4, labels=[4,3,2,1], duplicates="drop").astype(int)
-        rfm["f_score"] = pd.qcut(rfm["frequency"], 4, labels=[1,2,3,4], duplicates="drop").astype(int)
-        rfm["m_score"] = pd.qcut(rfm["monetary"],  4, labels=[1,2,3,4], duplicates="drop").astype(int)
+        # Puntaje 1-4 por ranking (funciona con cualquier cantidad de registros)
+        def score_rank(serie, ascendente=True):
+            ranked = serie.rank(method="first", ascending=ascendente)
+            n = len(serie)
+            return (((ranked - 1) / n) * 3.99).astype(int) + 1
+
+        rfm["r_score"] = score_rank(rfm["recency"],   ascendente=False)  # menos días = mejor
+        rfm["f_score"] = score_rank(rfm["frequency"], ascendente=True)
+        rfm["m_score"] = score_rank(rfm["monetary"],  ascendente=True)
         rfm["rfm_total"] = rfm["r_score"] + rfm["f_score"] + rfm["m_score"]
 
         def segmentar(row):
