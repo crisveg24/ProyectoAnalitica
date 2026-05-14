@@ -12,7 +12,23 @@ if not api_key:
 
 genai.configure(api_key=api_key)
 
-FACTURAS_DIR = 'Facturas para proyectode analítica/Facturas para proyectode analítica'
+# Buscar carpeta de facturas automáticamente
+import glob
+facturas_dirs = glob.glob('*Facturas*')
+if facturas_dirs:
+    # Buscar subcarpeta con PDFs
+    for d in facturas_dirs:
+        subdir = Path(d)
+        if list(subdir.glob('*.pdf')):
+            FACTURAS_DIR = str(subdir)
+            break
+        # Si hay subcarpeta dentro
+        subdirs = list(subdir.glob('*/'))
+        if subdirs and list(subdirs[0].glob('*.pdf')):
+            FACTURAS_DIR = str(subdirs[0])
+            break
+else:
+    FACTURAS_DIR = 'Facturas para proyectode analítica'
 CAMPOS = ['archivo', 'fecha', 'proveedor', 'concepto', 'valor', 'impuestos', 'categoria', 'moneda']
 
 PROMPT = """Analiza esta factura/invoice y extrae los datos en formato JSON.
