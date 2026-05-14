@@ -12,7 +12,7 @@ Requisitos previos:
     3. pip install ollama pdfplumber
 """
 
-import os, sys, json, csv, time, re
+import os, sys, json, csv, time, re, argparse
 from pathlib import Path
 import pdfplumber
 import ollama
@@ -88,15 +88,24 @@ def llamar_llm(texto_factura: str) -> dict:
 def verificar_ollama():
     """Comprueba que Ollama esté corriendo y el modelo descargado."""
     try:
-        modelos = [m["name"] for m in ollama.list()["models"]]
-        if not any(MODELO.split(":")[0] in m for m in modelos):
+        resultado = ollama.list()
+        # Compatibilidad con distintas versiones del paquete ollama
+        if hasattr(resultado, "models"):
+            modelos = [m.model for m in resultado.models]
+        else:
+            modelos = [m.get("name", m.get("model", "")) for m in resultado.get("models", [])]
+
+        base = MODELO.split(":")[0]
+        if not any(base in m for m in modelos):
             print(f"\nERROR: El modelo '{MODELO}' no está descargado.")
-            print(f"Ejecuta en una terminal:  ollama pull {MODELO}")
+            print(f"Ejecuta:  ollama pull {MODELO}")
             sys.exit(1)
-    except Exception:
-        print("\nERROR: Ollama no está corriendo.")
-        print("Abre Ollama (aparece en la barra de tareas) o instálalo desde:")
-        print("  https://ollama.com/download/windows")
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"\nERROR: Ollama no responde ({e})")
+        print("Abre Ollama desde el menú de inicio o la barra de tareas.")
+        print("Instálalo si es necesario: https://ollama.com/download/windows")
         sys.exit(1)
 
 
@@ -118,6 +127,11 @@ def borrar_checkpoint():
 # ── Pipeline ─────────────────────────────────────────────────────
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--limit", type=int, default=0,
+                        help="Procesar solo N facturas (0 = todas)")
+    args = parser.parse_args()
+
     verificar_ollama()
 
     if not FACTURAS_DIR.exists():
@@ -126,8 +140,11 @@ def main():
 
     SALIDA_CSV.parent.mkdir(exist_ok=True)
 
-    todos    = sorted(FACTURAS_DIR.glob("*.pdf"))
-    total    = len(todos)
+    todos = sorted(FACTURAS_DIR.glob("*.pdf"))
+    if args.limit > 0:
+        todos = todos[:args.limit]
+        print(f"MODO TEST: procesando solo {args.limit} facturas\n")
+    total = len(todos)
     if total == 0:
         print(f"ERROR: No hay PDFs en {FACTURAS_DIR}")
         sys.exit(1)
