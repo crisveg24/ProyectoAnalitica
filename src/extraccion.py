@@ -1,170 +1,190 @@
 # -*- coding: utf-8 -*-
 """
-Extrae datos estructurados de facturas PDF usando Google Gemini API.
-Resultado: datos/facturas_extraidas.csv
+Extrae datos estructurados de facturas PDF usando un LLM LOCAL (Ollama).
+- Sin límites de API, sin internet, 100% gratuito y privado.
+- Modelo por defecto : qwen2.5:7b  (ajustar en MODELO si se desea otro)
+- Checkpoint        : guarda progreso; si se interrumpe, reanuda solo.
+- Resultado         : datos/facturas_extraidas.csv
+
+Requisitos previos:
+    1. Instalar Ollama: https://ollama.com/download/windows
+    2. Descargar modelo: ollama pull qwen2.5:7b
+    3. pip install ollama pdfplumber
 """
 
-import os
-import sys
-import json
-import csv
-import time
+import os, sys, json, csv, time, re
 from pathlib import Path
-
 import pdfplumber
-from dotenv import load_dotenv
-from google import genai
+import ollama
 
-# ── Configuración ────────────────────────────────────────────────
-load_dotenv()
-
-API_KEY = os.getenv("GOOGLE_API_KEY")
-if not API_KEY:
-    print("ERROR: Variable GOOGLE_API_KEY no encontrada en .env")
-    sys.exit(1)
-
+# ── Configuración ─────────────────────────────────────────────────
 FACTURAS_DIR = Path("Facturas/pdfs")
 SALIDA_CSV   = Path("datos/facturas_extraidas.csv")
-MODELO       = "gemini-2.0-flash"   # gratis, rápido
-CAMPOS       = ["archivo", "fecha", "proveedor", "concepto",
-                "valor", "impuestos", "categoria", "moneda"]
+CHECKPOINT   = Path("datos/.checkpoint")
 
-PROMPT = """\
-Eres un asistente que extrae datos de facturas.
-Analiza el siguiente texto de una factura y devuelve ÚNICAMENTE un objeto JSON
-(sin bloques de código, sin explicaciones) con estos campos:
+MODELO = "qwen2.5:7b"   # cambiar a qwen2.5:3b si hay poca VRAM
+
+CAMPOS = ["archivo", "fecha", "proveedor", "concepto",
+          "valor", "impuestos", "categoria", "moneda"]
+
+PROMPT_SISTEMA = (
+    "Eres un asistente experto en contabilidad. "
+    "Cuando el usuario te entregue el texto de una factura, "
+    "debes responder ÚNICAMENTE con un objeto JSON válido, sin texto adicional, "
+    "sin bloques de código, sin explicaciones."
+)
+
+PROMPT_USUARIO = """\
+Extrae los siguientes campos de esta factura y devuelve SOLO el JSON:
 
 {
-  "fecha":      "YYYY-MM-DD  (fecha de emisión, null si no aparece)",
-  "proveedor":  "nombre de la empresa/tienda que emite la factura",
-  "concepto":   "descripción breve del producto o servicio principal",
-  "valor":      número decimal con el total de la factura,
-  "impuestos":  número decimal con el monto de impuestos/IVA (0 si no aparece),
-  "categoria":  "una de: Muebles / Tecnología / Papelería / Servicios / Transporte / Alimentos / Otro",
-  "moneda":     "código ISO: USD / COP / EUR / MXN / etc."
+  "fecha":      "YYYY-MM-DD (fecha de emisión, null si no aparece)",
+  "proveedor":  "nombre de la empresa o tienda que emite la factura",
+  "concepto":   "descripción del producto o servicio principal",
+  "valor":      número con el total de la factura (solo el número, null si no aparece),
+  "impuestos":  número con el monto de impuestos/tax (0 si no aparece),
+  "categoria":  "una de: Muebles / Tecnologia / Papeleria / Servicios / Transporte / Alimentos / Otro",
+  "moneda":     "USD / COP / EUR / MXN u otro código ISO"
 }
-
-Usa null para campos que no puedas determinar con certeza.
 
 TEXTO DE LA FACTURA:
 """
 
-# ── Funciones ─────────────────────────────────────────────────────
+# ── Utilidades ────────────────────────────────────────────────────
 
-def extraer_texto_pdf(ruta: Path) -> str:
-    """Extrae todo el texto de un PDF con pdfplumber."""
-    texto = []
+def extraer_texto(ruta: Path) -> str:
     with pdfplumber.open(ruta) as pdf:
-        for pagina in pdf.pages:
-            t = pagina.extract_text()
-            if t:
-                texto.append(t)
-    return "\n".join(texto).strip()
+        partes = [p.extract_text() for p in pdf.pages if p.extract_text()]
+    return "\n".join(partes).strip()
 
 
-def consultar_gemini(client: genai.Client, texto: str) -> dict:
-    """Envía el texto a Gemini y devuelve el JSON parseado."""
-    respuesta = client.models.generate_content(
+def extraer_json_respuesta(texto: str) -> dict:
+    """Parsea el JSON de la respuesta; intenta con regex si falla."""
+    texto = texto.strip()
+    # Limpiar bloques de código
+    texto = re.sub(r"```(?:json)?", "", texto).strip("`").strip()
+    try:
+        return json.loads(texto)
+    except json.JSONDecodeError:
+        # Intentar extraer el primer objeto JSON que aparezca
+        m = re.search(r"\{.*\}", texto, re.DOTALL)
+        if m:
+            return json.loads(m.group())
+        raise
+
+
+def llamar_llm(texto_factura: str) -> dict:
+    resp = ollama.chat(
         model=MODELO,
-        contents=PROMPT + texto,
+        messages=[
+            {"role": "system", "content": PROMPT_SISTEMA},
+            {"role": "user",   "content": PROMPT_USUARIO + texto_factura[:4000]},
+        ],
+        options={"temperature": 0},   # determinístico para JSON
     )
-    raw = respuesta.text.strip()
-    # Limpiar posibles bloques de código que Gemini añada
-    if raw.startswith("```"):
-        raw = raw.split("```")[1]
-        if raw.startswith("json"):
-            raw = raw[4:]
-    raw = raw.strip()
-    return json.loads(raw)
+    return extraer_json_respuesta(resp["message"]["content"])
 
 
-# ── Pipeline ──────────────────────────────────────────────────────
+def verificar_ollama():
+    """Comprueba que Ollama esté corriendo y el modelo descargado."""
+    try:
+        modelos = [m["name"] for m in ollama.list()["models"]]
+        if not any(MODELO.split(":")[0] in m for m in modelos):
+            print(f"\nERROR: El modelo '{MODELO}' no está descargado.")
+            print(f"Ejecuta en una terminal:  ollama pull {MODELO}")
+            sys.exit(1)
+    except Exception:
+        print("\nERROR: Ollama no está corriendo.")
+        print("Abre Ollama (aparece en la barra de tareas) o instálalo desde:")
+        print("  https://ollama.com/download/windows")
+        sys.exit(1)
+
+
+# ── Checkpoint ───────────────────────────────────────────────────
+
+def cargar_checkpoint() -> str | None:
+    if CHECKPOINT.exists():
+        return CHECKPOINT.read_text(encoding="utf-8").strip() or None
+    return None
+
+def guardar_checkpoint(nombre: str):
+    CHECKPOINT.write_text(nombre, encoding="utf-8")
+
+def borrar_checkpoint():
+    if CHECKPOINT.exists():
+        CHECKPOINT.unlink()
+
+
+# ── Pipeline ─────────────────────────────────────────────────────
 
 def main():
+    verificar_ollama()
+
     if not FACTURAS_DIR.exists():
         print(f"ERROR: No se encontró la carpeta {FACTURAS_DIR}")
         sys.exit(1)
 
     SALIDA_CSV.parent.mkdir(exist_ok=True)
 
-    archivos = sorted(FACTURAS_DIR.glob("*.pdf"))
-    total    = len(archivos)
-
+    todos    = sorted(FACTURAS_DIR.glob("*.pdf"))
+    total    = len(todos)
     if total == 0:
         print(f"ERROR: No hay PDFs en {FACTURAS_DIR}")
         sys.exit(1)
 
-    print(f"Facturas encontradas: {total}")
-    print(f"Modelo: {MODELO}")
-    print(f"Salida: {SALIDA_CSV}\n")
+    # Reanudar desde checkpoint
+    ultimo = cargar_checkpoint()
+    if ultimo and ultimo in [a.name for a in todos]:
+        inicio   = [a.name for a in todos].index(ultimo) + 1
+        archivos = todos[inicio:]
+        modo_csv = "a"
+        print(f"Reanudando desde factura {inicio + 1}/{total}: {ultimo}\n")
+    else:
+        archivos = todos
+        modo_csv = "w"
 
-    client = genai.Client(api_key=API_KEY)
+    print(f"Modelo          : {MODELO} (local, sin límites)")
+    print(f"Facturas totales: {total}")
+    print(f"Por procesar    : {len(archivos)}\n")
 
-    resultados = []
-    errores    = 0
+    errores = 0
 
-    with open(SALIDA_CSV, "w", newline="", encoding="utf-8") as f:
+    with open(SALIDA_CSV, modo_csv, newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=CAMPOS)
-        writer.writeheader()
+        if modo_csv == "w":
+            writer.writeheader()
 
         for idx, ruta in enumerate(archivos, 1):
-            archivo = ruta.name
-            print(f"[{idx:>4}/{total}] {archivo[:55]:<55}", end=" ", flush=True)
+            archivo  = ruta.name
+            num      = total - len(archivos) + idx
+            print(f"[{num:>4}/{total}] {archivo[:55]:<55}", end=" ", flush=True)
 
             try:
-                # 1. Extraer texto del PDF
-                texto = extraer_texto_pdf(ruta)
+                texto = extraer_texto(ruta)
                 if not texto:
-                    raise ValueError("PDF sin texto extraíble")
+                    raise ValueError("PDF sin texto")
 
-                # 2. Consultar Gemini
-                datos = consultar_gemini(client, texto)
-
-                # 3. Asegurar que siempre tenga el nombre del archivo
+                datos          = llamar_llm(texto)
                 datos["archivo"] = archivo
-                resultados.append(datos)
+
                 writer.writerow({c: datos.get(c, "") for c in CAMPOS})
                 f.flush()
+                guardar_checkpoint(archivo)
 
-                valor   = datos.get("valor", "N/A")
-                moneda  = datos.get("moneda", "")
-                print(f"OK  ${valor} {moneda}")
-
-            except json.JSONDecodeError as e:
-                errores += 1
-                print(f"ERR JSON: {e}")
-                fila = {c: "" for c in CAMPOS}
-                fila["archivo"] = archivo
-                writer.writerow(fila)
-                f.flush()
+                print(f"OK   ${datos.get('valor','?')} {datos.get('moneda','')}")
 
             except Exception as e:
                 errores += 1
-                msg = str(e)
-                # Respetar rate limit de la API gratuita
-                if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                    print("Límite de API - esperando 60s...")
-                    time.sleep(60)
-                    # Reintentar
-                    try:
-                        datos = consultar_gemini(client, texto)
-                        datos["archivo"] = archivo
-                        resultados.append(datos)
-                        writer.writerow({c: datos.get(c, "") for c in CAMPOS})
-                        f.flush()
-                        print(f"OK (reintento)  ${datos.get('valor', 'N/A')}")
-                        continue
-                    except Exception:
-                        pass
-                print(f"ERR: {msg[:60]}")
-                fila = {c: "" for c in CAMPOS}
+                fila           = {c: "" for c in CAMPOS}
                 fila["archivo"] = archivo
                 writer.writerow(fila)
                 f.flush()
+                print(f"ERR  {str(e)[:55]}")
 
-    exitosas = total - errores
-    print(f"\nListo: {exitosas}/{total} facturas extraidas correctamente")
-    print(f"Archivo generado: {SALIDA_CSV}")
+    borrar_checkpoint()
+    ok = len(archivos) - errores
+    print(f"\nListo: {ok}/{len(archivos)} facturas extraidas")
+    print(f"Archivo: {SALIDA_CSV}")
 
 
 if __name__ == "__main__":

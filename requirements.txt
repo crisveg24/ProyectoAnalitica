@@ -1,7 +1,7 @@
-google-genai
+ollama
 pdfplumber
-python-dotenv
 pandas
 python-dateutil
 streamlit
 plotly
+python-dotenv
