@@ -1,12 +1,7 @@
-# OCR Gratuito (alternativa a APIs pagadas)
-easyocr==1.7.0
-pdf2image==1.16.3
-Pillow==10.1.0
-
-# Datos
-pandas==2.1.3
-python-dateutil==2.8.2
-
-# Dashboard
-streamlit==1.29.0
-plotly==5.18.0
+google-genai
+pdfplumber
+python-dotenv
+pandas
+python-dateutil
+streamlit
+plotly
