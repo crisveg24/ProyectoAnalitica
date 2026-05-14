@@ -40,6 +40,19 @@ def main():
     df = pd.read_csv(ENTRADA, encoding="utf-8")
     filas_originales = len(df)
 
+    # Extraer nombre del cliente desde el nombre de archivo
+    # Formato: invoice_NombreCliente_ID.pdf
+    def extraer_cliente(archivo):
+        try:
+            sin_ext = str(archivo).replace(".pdf", "")
+            partes  = sin_ext.split("_")
+            # Quitar "invoice" al inicio y el ID numérico al final
+            nombre  = " ".join(p for p in partes[1:-1] if not p.isdigit())
+            return nombre if nombre else "Desconocido"
+        except Exception:
+            return "Desconocido"
+    df["cliente"] = df["archivo"].apply(extraer_cliente)
+
     # Eliminar filas sin valor
     df = df.dropna(subset=["valor"])
 

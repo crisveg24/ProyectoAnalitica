@@ -26,7 +26,6 @@ def main():
     conn   = sqlite3.connect(BD)
     cursor = conn.cursor()
 
-    # Recrear tabla limpia en cada carga
     cursor.execute("DROP TABLE IF EXISTS facturas")
     cursor.execute("""
         CREATE TABLE facturas (
@@ -38,17 +37,19 @@ def main():
             valor      REAL,
             impuestos  REAL,
             categoria  TEXT,
-            moneda     TEXT
+            moneda     TEXT,
+            cliente    TEXT
         )
     """)
 
     for _, row in df.iterrows():
         cursor.execute(
-            "INSERT INTO facturas (archivo,fecha,proveedor,concepto,valor,impuestos,categoria,moneda) "
-            "VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO facturas "
+            "(archivo,fecha,proveedor,concepto,valor,impuestos,categoria,moneda,cliente) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (row.get("archivo"), row.get("fecha"), row.get("proveedor"),
              row.get("concepto"), row.get("valor"), row.get("impuestos"),
-             row.get("categoria"), row.get("moneda"))
+             row.get("categoria"), row.get("moneda"), row.get("cliente"))
         )
 
     conn.commit()
