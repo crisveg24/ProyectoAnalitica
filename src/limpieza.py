@@ -57,6 +57,19 @@ def main():
     for col in ["proveedor", "concepto", "categoria"]:
         df[col] = df[col].fillna("Desconocido").replace("", "Desconocido")
 
+    # Normalizar categorias (unificar variantes)
+    CATEGORIAS_VALIDAS = {
+        "muebles": "Muebles", "mobiliario": "Muebles",
+        "tecnologia": "Tecnología", "tecnología": "Tecnología", "tech": "Tecnología",
+        "papeleria": "Papelería", "papelería": "Papelería", "oficina": "Papelería",
+        "servicios": "Servicios", "servicio": "Servicios",
+        "transporte": "Transporte", "envio": "Transporte", "envío": "Transporte",
+        "alimentos": "Alimentos", "comida": "Alimentos",
+    }
+    def normalizar_categoria(c):
+        return CATEGORIAS_VALIDAS.get(str(c).lower().strip(), "Otro")
+    df["categoria"] = df["categoria"].apply(normalizar_categoria)
+
     # Normalizar moneda
     df["moneda"] = df["moneda"].fillna("USD").replace("", "USD")
 
